@@ -1,0 +1,1194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D Space Shooter</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 50% 45%, #0c1834, #010206);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    overflow: hidden;
+    font-family: system-ui, -apple-system, sans-serif;
+  }
+  canvas {
+    border-radius: 16px;
+    border: 1px solid rgba(125, 211, 252, 0.28);
+    box-shadow: 0 35px 120px rgba(0, 90, 220, 0.45), inset 0 0 40px rgba(56, 189, 248, 0.08);
+    max-width: 96vw;
+    max-height: 92vh;
+    background: #010308;
+    outline: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="space-canvas" tabindex="0"></canvas>
+<script>
+(() => {
+  const W = 920, H = 500, cx = W / 2, cy = H / 2, fov = 440, phi = 1.61803398875;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  const view = document.getElementById('space-canvas');
+  view.width = Math.round(W * dpr);
+  view.height = Math.round(H * dpr);
+  view.style.width = W + 'px';
+  view.style.height = H + 'px';
+  view.focus();
+
+  const ctx = view.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const rnd = n => (Math.random() - 0.5) * n;
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+  // Procedural nebula texture
+  const nebulaCanvas = document.createElement('canvas');
+  nebulaCanvas.width = 460;
+  nebulaCanvas.height = 250;
+  const nctx = nebulaCanvas.getContext('2d');
+  nctx.save();
+  nctx.translate(230, 125);
+  nctx.rotate(-0.22);
+  for (let i = 0; i < 22; i++) {
+    const y = (i - 11) * 8 + (Math.random() - 0.5) * 18;
+    const width = 16 + Math.abs(Math.sin(i * 0.47)) * 38;
+    const lane = nctx.createLinearGradient(-260, y, 260, y);
+    lane.addColorStop(0, 'rgba(20, 34, 82, 0)');
+    lane.addColorStop(0.18, i % 3 === 0 ? 'rgba(88, 114, 180, 0.11)' : 'rgba(138, 82, 170, 0.08)');
+    lane.addColorStop(0.5, i % 4 === 0 ? 'rgba(214, 196, 168, 0.13)' : 'rgba(76, 98, 150, 0.10)');
+    lane.addColorStop(0.82, i % 3 === 0 ? 'rgba(90, 124, 180, 0.10)' : 'rgba(38, 58, 112, 0.08)');
+    lane.addColorStop(1, 'rgba(20, 34, 82, 0)');
+    nctx.fillStyle = lane;
+    nctx.fillRect(-270, y - width * 0.5, 540, width);
+  }
+  nctx.restore();
+  [
+    { x: 110, y: 75, r: 120, c: 'rgba(14, 116, 144, 0.18)' },
+    { x: 340, y: 150, r: 145, c: 'rgba(88, 28, 135, 0.16)' },
+    { x: 230, y: 55, r: 95, c: 'rgba(29, 78, 216, 0.14)' },
+    { x: 380, y: 60, r: 85, c: 'rgba(190, 24, 93, 0.10)' }
+  ].forEach(cl => {
+    const g = nctx.createRadialGradient(cl.x, cl.y, 6, cl.x, cl.y, cl.r);
+    g.addColorStop(0, cl.c);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    nctx.fillStyle = g;
+    nctx.beginPath();
+    nctx.arc(cl.x, cl.y, cl.r, 0, Math.PI * 2);
+    nctx.fill();
+  });
+
+  const makePlanetTexture = (type, phase) => {
+    const tc = document.createElement('canvas');
+    tc.width = 256;
+    tc.height = 256;
+    const tx = tc.getContext('2d');
+    const palette = type === 0
+      ? ['#1e3a5f', '#3b82a6', '#8fb7a1', '#d9c69b', '#6b4f32']
+      : type === 1
+        ? ['#312e81', '#7c3aed', '#c084fc', '#f5d0fe', '#4c1d95']
+        : type === 2
+          ? ['#7f1d1d', '#dc5a35', '#f59e5b', '#f6d2a4', '#451a1a']
+          : ['#e2e8f0', '#94a3b8', '#475569', '#d6d3d1', '#1e293b'];
+
+    const base = tx.createLinearGradient(0, 0, 256, 256);
+    base.addColorStop(0, palette[0]);
+    base.addColorStop(0.42, palette[1]);
+    base.addColorStop(1, palette[3]);
+    tx.fillStyle = base;
+    tx.fillRect(0, 0, 256, 256);
+
+    if (type === 0) {
+      for (let i = 0; i < 18; i++) {
+        const y = (i * 29 + phase * 7) % 256;
+        tx.fillStyle = i % 3 === 0 ? 'rgba(235, 222, 170, 0.34)' : 'rgba(42, 118, 142, 0.30)';
+        tx.beginPath();
+        tx.ellipse((i * 47 + phase * 19) % 256, y, 52 + (i % 4) * 15, 8 + (i % 3) * 4, 0, 0, Math.PI * 2);
+        tx.fill();
+      }
+      for (let i = 0; i < 28; i++) {
+        const px = (i * 83 + phase * 31) % 256;
+        const py = (i * 47 + phase * 13) % 256;
+        tx.fillStyle = i % 5 === 0 ? 'rgba(166, 143, 92, 0.65)' : 'rgba(70, 137, 96, 0.62)';
+        tx.beginPath();
+        tx.ellipse(px, py, 10 + (i % 6) * 4, 5 + (i % 4) * 3, i * 0.8, 0, Math.PI * 2);
+        tx.fill();
+      }
+    } else if (type === 1) {
+      for (let i = 0; i < 16; i++) {
+        const y = i * 17 + Math.sin(i * 1.7 + phase) * 7;
+        tx.fillStyle = i % 2 ? 'rgba(248, 214, 255, 0.38)' : 'rgba(67, 56, 202, 0.48)';
+        tx.fillRect(0, y, 256, 5 + (i % 4) * 3);
+      }
+      tx.fillStyle = 'rgba(76, 29, 149, 0.55)';
+      tx.beginPath();
+      tx.ellipse(155 + phase * 9, 150, 48, 14, -0.2, 0, Math.PI * 2);
+      tx.fill();
+    } else if (type === 2) {
+      for (let i = 0; i < 13; i++) {
+        const y = 18 + i * 20;
+        tx.fillStyle = i % 3 === 0 ? 'rgba(255, 214, 170, 0.48)' : 'rgba(123, 45, 31, 0.38)';
+        tx.beginPath();
+        tx.ellipse((i * 71 + phase * 16) % 256, y, 68, 7 + (i % 4) * 2, i * 0.12, 0, Math.PI * 2);
+        tx.fill();
+      }
+    } else {
+      for (let i = 0; i < 34; i++) {
+        const px = (i * 73 + phase * 22) % 256;
+        const py = (i * 41 + 37) % 256;
+        tx.fillStyle = i % 7 === 0 ? 'rgba(30, 41, 59, 0.42)' : 'rgba(241, 245, 249, 0.10)';
+        tx.beginPath();
+        tx.arc(px, py, 2 + (i % 5) * 2.2, 0, Math.PI * 2);
+        tx.fill();
+      }
+    }
+
+    const shade = tx.createRadialGradient(86, 76, 18, 128, 128, 150);
+    shade.addColorStop(0, 'rgba(255,255,255,0)');
+    shade.addColorStop(0.62, 'rgba(0,0,0,0)');
+    shade.addColorStop(1, 'rgba(0,0,12,0.82)');
+    tx.fillStyle = shade;
+    tx.fillRect(0, 0, 256, 256);
+    return tc;
+  };
+
+  const makeStone = () => {
+    let v = [
+      [-1, phi, 0], [1, phi, 0], [-1, -phi, 0], [1, -phi, 0],
+      [0, -1, phi], [0, 1, phi], [0, -1, -phi], [0, 1, -phi],
+      [phi, 0, -1], [phi, 0, 1], [-phi, 0, -1], [-phi, 0, 1]
+    ];
+    let f = [
+      [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+      [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+      [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+      [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]
+    ];
+    const m = {}, f2 = [];
+    const mid = (a, b) => {
+      const k = a < b ? `${a}_${b}` : `${b}_${a}`;
+      return m[k] ?? (m[k] = v.push([
+        (v[a][0] + v[b][0]) * 0.5,
+        (v[a][1] + v[b][1]) * 0.5,
+        (v[a][2] + v[b][2]) * 0.5
+      ]) - 1);
+    };
+    f.forEach(([a, b, c]) => {
+      const ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
+      f2.push([a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]);
+    });
+
+    const scale = [0.78 + Math.random() * 0.45, 0.72 + Math.random() * 0.45, 0.78 + Math.random() * 0.45];
+    const phase = Math.random() * 10;
+
+    const normV = v.map(([x, y, z]) => {
+      const len = Math.hypot(x, y, z) || 1;
+      const nx = x / len, ny = y / len, nz = z / len;
+      const ridge = 0.86
+        + Math.sin(nx * 4.5 + phase) * Math.cos(ny * 4.5 - phase) * 0.11
+        + Math.cos(nz * 5.2 + nx * 3.1) * 0.08;
+      return [nx * ridge * scale[0], ny * ridge * scale[1], nz * ridge * scale[2]];
+    });
+
+    const orientedFaces = f2.map(([i0, i1, i2]) => {
+      const a = normV[i0], b = normV[i1], c = normV[i2];
+      const cxm = (a[0] + b[0] + c[0]) / 3;
+      const cym = (a[1] + b[1] + c[1]) / 3;
+      const czm = (a[2] + b[2] + c[2]) / 3;
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      return (nx * cxm + ny * cym + nz * czm) >= 0 ? [i0, i1, i2] : [i0, i2, i1];
+    });
+
+    return { v: normV, f: orientedFaces };
+  };
+
+  const rot3D = ([x, y, z], rx, ry, rz) => {
+    const cx1 = Math.cos(rx), sx1 = Math.sin(rx);
+    const y1 = y * cx1 - z * sx1, z1 = y * sx1 + z * cx1;
+
+    const cy1 = Math.cos(ry), sy1 = Math.sin(ry);
+    const x2 = x * cy1 + z1 * sy1, z2 = -x * sy1 + z1 * cy1;
+
+    const cz1 = Math.cos(rz), sz1 = Math.sin(rz);
+    return [x2 * cz1 - y1 * sz1, x2 * sz1 + y1 * cz1, z2];
+  };
+
+  const toCam = (wx, wy, wz, s) => {
+    const worldOffset = rot3D([0, -14, -78], s.pitch, s.yaw, 0);
+    const relX = wx - s.pos[0] - worldOffset[0];
+    const relY = wy - s.pos[1] - worldOffset[1];
+    const relZ = wz - s.pos[2] - worldOffset[2];
+    const [x, y, z] = rot3D([relX, relY, relZ], -s.pitch, -s.yaw, 0);
+    const cr = Math.cos(-s.roll), sr = Math.sin(-s.roll);
+    return [x * cr - y * sr, x * sr + y * cr, z];
+  };
+
+  const camToWorld = ([cxv, cyv, czv], s) => {
+    const cr = Math.cos(s.roll), sr = Math.sin(s.roll);
+    const rx = cxv * cr - cyv * sr;
+    const ry = cxv * sr + cyv * cr;
+    const world = rot3D([rx, ry, czv], s.pitch, s.yaw, 0);
+    return [world[0] + s.pos[0], world[1] + s.pos[1], world[2] + s.pos[2]];
+  };
+
+  const cols = [
+    ['#fff7dc', '#ff9e2c', 'rgba(255, 140, 30, 0.25)'],
+    ['#e0f2fe', '#38bdf8', 'rgba(56, 189, 248, 0.25)'],
+    ['#ffe4e6', '#fb7185', 'rgba(244, 63, 94, 0.22)']
+  ];
+
+  let s;
+  const reset = () => {
+    s = {
+      yaw: 0,
+      pitch: 0,
+      pos: [0, 0, 0],
+      vy: 0,
+      vp: 0,
+      roll: 0,
+      spd: 14,
+      shake: 0,
+      hitFlash: 0,
+      muzzleFlash: 0,
+      keys: {},
+      nitro: 100,
+      nitroActive: false,
+      rockets: [],
+      rocks: [],
+      parts: [],
+      kills: 0,
+      dist: 0,
+      cd: 0,
+      dead: false,
+      stars: Array.from({ length: 260 }, (_, i) => ({
+        x: rnd(2400),
+        y: rnd(1600),
+        z: 1200 + (i % 6) * 260,
+        size: 0.7 + Math.random() * 1.4,
+        twinkle: Math.random() * Math.PI * 2
+      })),
+      dust: Array.from({ length: 320 }, () => ({
+        x: rnd(2600),
+        y: rnd(1800),
+        z: Math.random() * 1600 + 30
+      })),
+      clusters: Array.from({ length: 5 }, (_, i) => ({
+        x: rnd(3000),
+        y: rnd(1800),
+        z: 1300 + i * 620,
+        r: 110 + Math.random() * 90,
+        globular: i % 2 === 1,
+        phase: Math.random() * Math.PI * 2
+      })),
+      giants: Array.from({ length: 4 }, (_, i) => ({
+        x: rnd(3000),
+        y: rnd(1500),
+        z: 950 + i * 750,
+        r: 150 + Math.random() * 170,
+        col: cols[i % cols.length],
+        hasRing: i === 1,
+        type: i,
+        spin: Math.random() * Math.PI * 2,
+        texture: null
+      }))
+    };
+  };
+  reset();
+  s.giants.forEach(g => {
+    g.texture = makePlanetTexture(g.type, g.spin);
+  });
+
+  const firePlasma = () => {
+    s.muzzleFlash = 1.0;
+    s.shake = Math.min(7, s.shake + 2.8);
+    [-34, 34].forEach(wingX => {
+      const spawnWorld = camToWorld([wingX, 18, 60], s);
+      const targetWorld = camToWorld([0, 0, 600], s);
+      const dx = targetWorld[0] - spawnWorld[0];
+      const dy = targetWorld[1] - spawnWorld[1];
+      const dz = targetWorld[2] - spawnWorld[2];
+      const length = Math.hypot(dx, dy, dz) || 1;
+      const speed = s.spd + 28;
+      s.rockets.push({
+        x: spawnWorld[0],
+        y: spawnWorld[1],
+        z: spawnWorld[2],
+        vx: dx / length * speed,
+        vy: dy / length * speed,
+        vz: dz / length * speed,
+        side: wingX < 0 ? -1 : 1,
+        age: 0
+      });
+    });
+  };
+
+  window.addEventListener('keydown', e => {
+    const code = e.code || (e.key === ' ' ? 'Space' : e.key ? `Key${e.key.toUpperCase()}` : '');
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyF', 'KeyR', 'KeyW', 'KeyS', 'KeyN'].includes(code)) {
+      e.preventDefault();
+      if (s.dead && (code === 'Space' || code === 'KeyR')) {
+        reset();
+        return;
+      }
+      if (!s.dead) {
+        s.keys[code] = true;
+        if ((code === 'Space' || code === 'KeyF') && s.cd <= 0) {
+          s.cd = 9;
+          firePlasma();
+        }
+      }
+    }
+  });
+
+  window.addEventListener('keyup', e => {
+    const code = e.code || (e.key === ' ' ? 'Space' : e.key ? `Key${e.key.toUpperCase()}` : '');
+    s.keys[code] = false;
+  });
+
+  view.addEventListener('pointerdown', () => {
+    view.focus();
+    if (s.dead) {
+      reset();
+    } else if (s.cd <= 0) {
+      s.cd = 7;
+      firePlasma();
+    }
+  });
+
+  const boom = (x, y, z, c, n = 40) => {
+    s.shake = Math.min(24, s.shake + (n > 45 ? 19 : 7.5));
+    for (let i = 0; i < n; i++) {
+      const speedScale = n > 45 ? 26 : 21;
+      s.parts.push({
+        x, y, z,
+        vx: rnd(speedScale),
+        vy: rnd(speedScale),
+        vz: rnd(speedScale + 4),
+        life: 38 + Math.floor(Math.random() * 14),
+        maxLife: 52,
+        r: 2 + Math.random() * 4.5,
+        c: c[i % c.length]
+      });
+    }
+  };
+
+  let frame = 0;
+
+  const loop = () => {
+    frame++;
+    const mult = s.dead ? 0.08 : 1;
+    s.shake *= s.nitroActive ? 0.91 : 0.82;
+    s.hitFlash = Math.max(0, s.hitFlash - 0.06);
+    s.muzzleFlash = Math.max(0, s.muzzleFlash - 0.16);
+
+    const sx = rnd(s.shake);
+    const sy = rnd(s.shake);
+
+    if (!s.dead) {
+      if (s.keys.ArrowLeft) s.vy -= 0.0042;
+      if (s.keys.ArrowRight) s.vy += 0.0042;
+      if (s.keys.ArrowUp) s.vp += 0.0042;
+      if (s.keys.ArrowDown) s.vp -= 0.0042;
+
+      s.nitroActive = !!s.keys.KeyN && s.nitro > 0.5 && !s.dead;
+      if (s.nitroActive) {
+        s.nitro = Math.max(0, s.nitro - 0.52);
+        s.shake = Math.min(5.5, s.shake + 0.28);
+      } else {
+        s.nitro = Math.min(100, s.nitro + 0.11);
+      }
+
+      const targetSpd = s.nitroActive ? 42 : s.keys.KeyW ? 28 : s.keys.KeyS ? 7 : 14;
+      s.spd += (targetSpd - s.spd) * 0.08;
+
+      s.vy *= 0.88;
+      s.vp *= 0.88;
+      s.yaw += s.vy;
+      while (s.yaw > Math.PI * 2) s.yaw -= Math.PI * 2;
+      while (s.yaw < -Math.PI * 2) s.yaw += Math.PI * 2;
+      s.pitch = clamp(s.pitch + s.vp, -1.1, 1.1);
+      s.roll += ((s.vy * 14) - s.roll) * 0.12;
+      if (Math.abs(s.vy) > 0.0015) {
+        s.shake = Math.max(s.shake, Math.min(2.2, Math.abs(s.vy) * 65));
+      }
+      const forwardPoint = camToWorld([0, 0, s.spd], s);
+      s.pos[0] += forwardPoint[0] - s.pos[0];
+      s.pos[1] += forwardPoint[1] - s.pos[1];
+      s.pos[2] += forwardPoint[2] - s.pos[2];
+      s.dist += s.spd * 0.025;
+
+      if (s.cd > 0) s.cd--;
+      if ((s.keys.Space || s.keys.KeyF) && !s.cd) {
+        s.cd = 7;
+        firePlasma();
+      }
+
+      if (Math.random() < 0.075 && s.rocks.length < 18) {
+        const sp = camToWorld([rnd(920), rnd(520), 1450], s);
+        s.rocks.push({
+          x: sp[0], y: sp[1], z: sp[2],
+          r: 36 + Math.random() * 34,
+          rx: Math.random() * 6,
+          ry: Math.random() * 6,
+          rz: Math.random() * 6,
+          dr: [rnd(0.05), rnd(0.05), rnd(0.05)],
+          craters: Array.from({ length: 5 }, () => ({
+            x: rnd(0.75),
+            y: rnd(0.75),
+            r: 0.08 + Math.random() * 0.13
+          })),
+          mesh: makeStone()
+        });
+      }
+    }
+
+    ctx.fillStyle = '#010308';
+    ctx.fillRect(0, 0, W, H);
+    ctx.save();
+    ctx.globalAlpha = 0.85;
+    const nebX = clamp((-s.yaw * 140) + sx * 0.15, -60, 60);
+    const nebY = clamp((-s.pitch * 140) + sy * 0.15, -40, 40);
+    ctx.drawImage(nebulaCanvas, nebX - 20, nebY - 15, W + 40, H + 30);
+    ctx.restore();
+
+    s.stars.forEach(st => {
+      const [dx, dy, dz] = toCam(st.x, st.y, st.z, s);
+      if (dz <= 40) return;
+      const sc = fov / dz;
+      const px = cx + sx * 0.3 + dx * sc;
+      const py = cy + sy * 0.3 + dy * sc;
+      if (px < -10 || px > W + 10 || py < -10 || py > H + 10) {
+        const rp = camToWorld([rnd(2400), rnd(1600), 1650], s);
+        st.x = rp[0]; st.y = rp[1]; st.z = rp[2];
+        return;
+      }
+      const alpha = 0.35 + 0.45 * Math.sin(frame * 0.05 + st.twinkle);
+      const temperature = (st.x + st.y + st.z) % 5;
+      const starColor = temperature < 1 ? '255, 190, 150'
+        : temperature < 2 ? '255, 239, 190'
+          : temperature < 4 ? '226, 242, 255'
+            : '178, 190, 255';
+      ctx.fillStyle = `rgba(${starColor}, ${alpha.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(px, py, st.size * sc * 0.75, 0, Math.PI * 2);
+      ctx.fill();
+      if (st.size > 1.55 && sc > 0.05) {
+        ctx.strokeStyle = `rgba(${starColor}, ${Math.min(0.7, alpha * 0.55).toFixed(2)})`;
+        ctx.lineWidth = 0.55;
+        ctx.beginPath();
+        ctx.moveTo(px - 5 * sc, py);
+        ctx.lineTo(px + 5 * sc, py);
+        ctx.moveTo(px, py - 5 * sc);
+        ctx.lineTo(px, py + 5 * sc);
+        ctx.stroke();
+      }
+    });
+
+    s.clusters.forEach((cluster, clusterIndex) => {
+      const [cx3, cy3, cz] = toCam(cluster.x, cluster.y, cluster.z, s);
+      if (cz <= 80) {
+        const rp = camToWorld([rnd(3000), rnd(1800), 2200 + Math.random() * 800], s);
+        cluster.x = rp[0]; cluster.y = rp[1]; cluster.z = rp[2];
+        return;
+      }
+      if (cz > 2600) return;
+      const sc = fov / cz;
+      const px = cx + sx + cx3 * sc;
+      const py = cy + sy + cy3 * sc;
+      const pr = clamp(cluster.r * sc, 2, 38);
+      const count = cluster.globular ? 34 : 18;
+
+      if (clusterIndex % 2 === 0) {
+        const nebula = ctx.createRadialGradient(px, py, pr * 0.08, px, py, pr * 1.8);
+        nebula.addColorStop(0, 'rgba(244, 114, 182, 0.22)');
+        nebula.addColorStop(0.45, 'rgba(56, 189, 248, 0.10)');
+        nebula.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = nebula;
+        ctx.beginPath();
+        ctx.arc(px, py, pr * 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      for (let i = 0; i < count; i++) {
+        const angle = i * 2.399 + cluster.phase;
+        const radius = cluster.globular
+          ? pr * Math.sqrt((i + 1) / count)
+          : pr * (0.35 + ((i * 37) % 67) / 67);
+        const sx3 = px + Math.cos(angle) * radius * (0.7 + (i % 3) * 0.12);
+        const sy3 = py + Math.sin(angle) * radius * (0.62 + (i % 5) * 0.08);
+        const brightness = 0.45 + ((i * 13 + clusterIndex * 7) % 10) / 18;
+        ctx.fillStyle = i % 5 === 0
+          ? `rgba(255, 210, 170, ${brightness})`
+          : i % 4 === 0
+            ? `rgba(178, 190, 255, ${brightness})`
+            : `rgba(226, 242, 255, ${brightness})`;
+        ctx.beginPath();
+        ctx.arc(sx3, sy3, clamp(pr * (0.018 + (i % 4) * 0.006), 0.45, 1.8), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+
+    s.giants.sort((a, b) => b.z - a.z).forEach(g => {
+      const [gx, gy, gz] = toCam(g.x, g.y, g.z, s);
+      if (gz < -500) {
+        const rp = camToWorld([rnd(3200), rnd(1700), 2600 + Math.random() * 900], s);
+        g.x = rp[0]; g.y = rp[1]; g.z = rp[2];
+        g.type = (g.type + 1) % 4;
+        g.texture = makePlanetTexture(g.type, frame * 0.01 + g.spin);
+        g.hasRing = g.type === 1;
+        g.r = 150 + Math.random() * 170;
+        return;
+      }
+      if (gz <= 12) return;
+
+      const sc = fov / gz;
+      const px = cx + sx + gx * sc;
+      const py = cy + sy + gy * sc;
+      const pr = Math.max(2, g.r * sc);
+
+      if (!s.dead && gz > 35 && gz < 320 && Math.hypot(gx * sc, gy * sc) < pr + 34) {
+        s.dead = true;
+        s.keys = {};
+        s.hitFlash = 1;
+        boom(g.x, g.y, g.z, ['#ffffff', '#38bdf8', '#f97316', '#ef4444'], 100);
+      }
+
+      const halo = ctx.createRadialGradient(px - pr * 0.22, py - pr * 0.24, pr * 0.08, px, py, pr * 1.7);
+      halo.addColorStop(0, g.type === 0 ? 'rgba(186, 230, 253, 0.20)' : g.col[2]);
+      halo.addColorStop(0.55, g.col[2]);
+      halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(px, py, pr * 1.7, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (g.hasRing && pr > 8) {
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(-0.28);
+        ctx.strokeStyle = 'rgba(214, 211, 209, 0.68)';
+        ctx.lineWidth = Math.max(1.5, pr * 0.11);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, pr * 2.35, pr * 0.48, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.24)';
+        ctx.lineWidth = Math.max(1, pr * 0.28);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (!g.texture) g.texture = makePlanetTexture(g.type, g.spin);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(px, py, pr, 0, Math.PI * 2);
+      ctx.clip();
+
+      ctx.translate(px, py);
+      ctx.rotate(Math.sin(g.spin + frame * 0.003) * 0.025);
+      ctx.drawImage(g.texture, -pr, -pr, pr * 2, pr * 2);
+      ctx.restore();
+
+      const limb = ctx.createRadialGradient(px - pr * 0.38, py - pr * 0.38, pr * 0.05, px, py, pr);
+      limb.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
+      limb.addColorStop(0.48, 'rgba(255, 255, 255, 0.04)');
+      limb.addColorStop(0.72, 'rgba(30, 64, 175, 0.08)');
+      limb.addColorStop(1, 'rgba(0, 0, 12, 0.92)');
+      ctx.fillStyle = limb;
+      ctx.beginPath();
+      ctx.arc(px, py, pr, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    s.dust.forEach(st => {
+      const [dx, dy, dz] = toCam(st.x, st.y, st.z, s);
+      if (dz <= 15 || dz > 1800 || Math.abs(dx) > 1600 || Math.abs(dy) > 1100) {
+        const sp = camToWorld([rnd(2200), rnd(1400), 1400 + Math.random() * 300], s);
+        st.x = sp[0]; st.y = sp[1]; st.z = sp[2];
+        return;
+      }
+      const sc = fov / dz;
+      const trailLen = Math.max(18, s.spd * 2.4 * mult);
+      const psc = fov / (dz + trailLen);
+      const alpha = clamp((1700 - dz) / 1100, 0.08, 0.9);
+      ctx.strokeStyle = `rgba(210, 238, 255, ${alpha.toFixed(2)})`;
+      ctx.lineWidth = clamp(2.1 * sc, 0.6, 2.8);
+      ctx.beginPath();
+      ctx.moveTo(cx + sx + dx * sc, cy + sy + dy * sc);
+      ctx.lineTo(cx + sx + dx * psc, cy + sy + dy * psc);
+      ctx.stroke();
+    });
+
+    const camRocks = s.rocks.map(r => {
+      r.rx += r.dr[0];
+      r.ry += r.dr[1];
+      r.rz += r.dr[2];
+      const [rx, ry, rz] = toCam(r.x, r.y, r.z, s);
+      return { raw: r, cx: rx, cy: ry, cz: rz };
+    }).sort((a, b) => b.cz - a.cz);
+
+    for (let i = camRocks.length - 1; i >= 0; i--) {
+      const { raw: a, cx: ax3, cy: ay3, cz: az3 } = camRocks[i];
+      if (!s.dead && az3 <= 55 && az3 >= -25 && Math.hypot(ax3, ay3) < a.r * 0.85 + 24) {
+        s.dead = true;
+        s.keys = {};
+        s.hitFlash = 1;
+        s.shake = 24;
+        boom(a.x, a.y, a.z, ['#ffffff', '#ffbb00', '#ff3300', '#38bdf8'], 80);
+        const idx = s.rocks.indexOf(a);
+        if (idx !== -1) s.rocks.splice(idx, 1);
+        continue;
+      }
+      if (az3 < -120 || az3 > 2000) {
+        const idx = s.rocks.indexOf(a);
+        if (idx !== -1) s.rocks.splice(idx, 1);
+        continue;
+      }
+      if (az3 <= 18) continue;
+
+      const sc = fov / az3;
+      const px = cx + sx + ax3 * sc;
+      const py = cy + sy + ay3 * sc;
+      const ar = a.r * sc;
+
+      const glow = ctx.createRadialGradient(px, py, ar * 0.5, px, py, ar * 1.35);
+      glow.addColorStop(0, 'rgba(56, 189, 248, 0.08)');
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(px, py, ar * 1.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      const rv = a.mesh.v.map(v => rot3D(v, a.rx - s.pitch, a.ry - s.yaw, a.rz - s.roll));
+      a.mesh.f
+        .map(f => ({
+          v0: rv[f[0]], v1: rv[f[1]], v2: rv[f[2]],
+          z: (rv[f[0]][2] + rv[f[1]][2] + rv[f[2]][2]) / 3
+        }))
+        .sort((p, q) => q.z - p.z)
+        .forEach(({ v0, v1, v2 }) => {
+          const ux = v1[0] - v0[0], uy = v1[1] - v0[1], uz = v1[2] - v0[2];
+          const vx = v2[0] - v0[0], vy = v2[1] - v0[1], vz = v2[2] - v0[2];
+          const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+          if (nz >= 0) return;
+
+          const mag = Math.hypot(nx, ny, nz) || 1;
+          const ndotl = clamp((nx * -0.55 + ny * -0.65 + nz * -0.52) / mag, 0, 1);
+          const rim = Math.pow(1 - Math.abs(nz) / mag, 2) * 0.25;
+          const sh = Math.floor(24 + ndotl * 158 + rim * 90);
+          const rCol = clamp(sh + 8, 0, 255);
+          const gCol = clamp(Math.floor(sh * 0.92), 0, 255);
+          const bCol = clamp(Math.floor(sh * 0.85 + rim * 60), 0, 255);
+
+          ctx.fillStyle = `rgb(${rCol},${gCol},${bCol})`;
+          ctx.strokeStyle = `rgba(${rCol},${gCol},${bCol},0.35)`;
+          ctx.lineWidth = 0.5;
+          ctx.beginPath();
+          ctx.moveTo(px + v0[0] * ar, py + v0[1] * ar);
+          ctx.lineTo(px + v1[0] * ar, py + v1[1] * ar);
+          ctx.lineTo(px + v2[0] * ar, py + v2[1] * ar);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        });
+
+      a.craters.forEach(crater => {
+        const cxr = px + crater.x * ar;
+        const cyr = py + crater.y * ar;
+        const craterR = clamp(crater.r * ar, 1.2, ar * 0.18);
+        ctx.save();
+        ctx.translate(cxr, cyr);
+        ctx.scale(1, 0.58);
+        const craterFill = ctx.createRadialGradient(-craterR * 0.2, -craterR * 0.2, craterR * 0.2, 0, 0, craterR);
+        craterFill.addColorStop(0, 'rgba(15, 23, 42, 0.82)');
+        craterFill.addColorStop(0.58, 'rgba(71, 85, 105, 0.62)');
+        craterFill.addColorStop(0.72, 'rgba(203, 213, 225, 0.32)');
+        craterFill.addColorStop(1, 'rgba(15, 23, 42, 0)');
+        ctx.fillStyle = craterFill;
+        ctx.beginPath();
+        ctx.arc(0, 0, craterR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
+    }
+
+    // Bright dual-layer plasma bolts
+    for (let i = s.rockets.length - 1; i >= 0; i--) {
+      const r = s.rockets[i];
+      const prevX = r.x, prevY = r.y, prevZ = r.z;
+      r.x += r.vx;
+      r.y += r.vy;
+      r.z += r.vz;
+      r.age++;
+
+      let hit = false;
+      for (let j = s.rocks.length - 1; j >= 0; j--) {
+        const a = s.rocks[j];
+        const abx = r.x - prevX, aby = r.y - prevY, abz = r.z - prevZ;
+        const lenSq = abx * abx + aby * aby + abz * abz || 1;
+        const tProj = clamp(((a.x - prevX) * abx + (a.y - prevY) * aby + (a.z - prevZ) * abz) / lenSq, 0, 1);
+        const nearX = prevX + abx * tProj;
+        const nearY = prevY + aby * tProj;
+        const nearZ = prevZ + abz * tProj;
+
+        if (Math.hypot(nearX - a.x, nearY - a.y, nearZ - a.z) < a.r + 24) {
+          boom(a.x, a.y, a.z, ['#ffffff', '#38bdf8', '#fbbf24', '#f97316'], 44);
+          s.rocks.splice(j, 1);
+          s.kills++;
+          hit = true;
+          break;
+        }
+      }
+
+      const [rx, ry, rz] = toCam(r.x, r.y, r.z, s);
+      const [tx, ty, tz] = toCam(r.x - r.vx * 2.2, r.y - r.vy * 2.2, r.z - r.vz * 2.2, s);
+      if (hit || rz > 1700 || r.age > 72 || rz <= 5 || tz <= 5) {
+        s.rockets.splice(i, 1);
+        continue;
+      }
+
+      const sc = fov / rz;
+      const tsc = fov / tz;
+      const x1 = cx + sx + rx * sc;
+      const y1 = cy + sy + ry * sc;
+      const x2 = cx + sx + tx * tsc;
+      const y2 = cy + sy + ty * tsc;
+
+      // Outer plasma glow
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+      ctx.lineWidth = clamp(16 * sc, 4, 18);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      // Hot core streak
+      const tr = ctx.createLinearGradient(x1, y1, x2, y2);
+      tr.addColorStop(0, '#ffffff');
+      tr.addColorStop(0.35, '#7dd3fc');
+      tr.addColorStop(0.75, '#0284c7');
+      tr.addColorStop(1, 'rgba(2, 132, 199, 0)');
+      ctx.strokeStyle = tr;
+      ctx.lineWidth = clamp(6.5 * sc, 2, 8);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
+
+    for (let i = s.parts.length - 1; i >= 0; i--) {
+      const p = s.parts[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.z += p.vz;
+      p.vx *= 0.96;
+      p.vy *= 0.96;
+      p.vz *= 0.96;
+      p.life--;
+
+      const [px, py, pz] = toCam(p.x, p.y, p.z, s);
+      if (p.life <= 0 || pz <= 10) {
+        s.parts.splice(i, 1);
+        continue;
+      }
+      const sc = fov / pz;
+      const alpha = clamp(p.life / p.maxLife, 0, 1);
+      ctx.fillStyle = p.c;
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      ctx.arc(cx + sx + px * sc, cy + sy + py * sc, clamp(p.r * sc, 1, 7), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.save();
+    ctx.translate(sx * 0.4, sy * 0.4);
+    ctx.rotate(clamp(s.roll * 0.16, -0.12, 0.12));
+
+    if (s.muzzleFlash > 0.02) {
+      [-52, 52].forEach(ox => {
+        const mg = ctx.createRadialGradient(cx + ox, H - 70, 2, cx + ox, H - 70, 38);
+        mg.addColorStop(0, `rgba(224, 242, 254, ${(s.muzzleFlash * 0.92).toFixed(2)})`);
+        mg.addColorStop(0.18, `rgba(125, 211, 252, ${(s.muzzleFlash * 0.58).toFixed(2)})`);
+        mg.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = mg;
+        ctx.beginPath();
+        ctx.arc(cx + ox, H - 70, 38, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.75)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 22, -0.65, 0.65);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 22, Math.PI - 0.65, Math.PI + 0.65);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.3)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - 42, cy);
+    ctx.lineTo(cx - 28, cy);
+    ctx.moveTo(cx + 28, cy);
+    ctx.lineTo(cx + 42, cy);
+    ctx.stroke();
+
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(cx - 1.5, cy - 1.5, 3, 3);
+
+    // Low-poly fighter and engine exhausts
+    const shipY = H - 96;
+    ctx.save();
+    ctx.globalAlpha = 0.58;
+    const shipShadow = ctx.createRadialGradient(cx, shipY + 58, 8, cx, shipY + 58, 145);
+    shipShadow.addColorStop(0, 'rgba(56, 189, 248, 0.26)');
+    shipShadow.addColorStop(0.55, 'rgba(15, 23, 42, 0.32)');
+    shipShadow.addColorStop(1, 'rgba(15, 23, 42, 0)');
+    ctx.fillStyle = shipShadow;
+    ctx.beginPath();
+    ctx.ellipse(cx, shipY + 58, 145, 34, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    [-1, 1].forEach(side => {
+      const engineX = cx + side * 52;
+      const engineGlow = ctx.createRadialGradient(engineX, shipY + 20, 2, engineX, shipY + 20, 42);
+      engineGlow.addColorStop(0, `rgba(224, 242, 254, ${0.82 - s.spd * 0.008})`);
+      engineGlow.addColorStop(0.18, 'rgba(56, 189, 248, 0.82)');
+      engineGlow.addColorStop(0.48, 'rgba(37, 99, 235, 0.38)');
+      engineGlow.addColorStop(1, 'rgba(37, 99, 235, 0)');
+      ctx.fillStyle = engineGlow;
+      ctx.beginPath();
+      ctx.moveTo(engineX - 13, shipY + 8);
+      ctx.lineTo(engineX - 5, shipY + 62);
+      ctx.lineTo(engineX + 5, shipY + 62);
+      ctx.lineTo(engineX + 13, shipY + 8);
+      ctx.closePath();
+      ctx.fill();
+    });
+
+    const wingL = ctx.createLinearGradient(cx - 150, shipY, cx - 20, shipY);
+    wingL.addColorStop(0, '#020617');
+    wingL.addColorStop(0.7, '#1e3a5f');
+    wingL.addColorStop(1, '#64748b');
+    ctx.fillStyle = wingL;
+    ctx.beginPath();
+    ctx.moveTo(cx - 22, shipY - 22);
+    ctx.lineTo(cx - 132, shipY + 18);
+    ctx.lineTo(cx - 166, shipY + 48);
+    ctx.lineTo(cx - 86, shipY + 36);
+    ctx.lineTo(cx - 32, shipY + 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.62)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(cx + 22, shipY - 22);
+    ctx.lineTo(cx + 132, shipY + 18);
+    ctx.lineTo(cx + 166, shipY + 48);
+    ctx.lineTo(cx + 86, shipY + 36);
+    ctx.lineTo(cx + 32, shipY + 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    [-1, 1].forEach(side => {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      ctx.moveTo(cx + side * 31, shipY - 8);
+      ctx.lineTo(cx + side * 92, shipY + 28);
+      ctx.lineTo(cx + side * 138, shipY + 40);
+      ctx.moveTo(cx + side * 58, shipY + 4);
+      ctx.lineTo(cx + side * 84, shipY + 36);
+      ctx.moveTo(cx + side * 108, shipY + 27);
+      ctx.lineTo(cx + side * 118, shipY + 43);
+      ctx.stroke();
+
+      ctx.fillStyle = side < 0 ? 'rgba(56, 189, 248, 0.9)' : 'rgba(251, 146, 60, 0.9)';
+      ctx.beginPath();
+      ctx.arc(cx + side * 151, shipY + 42, 2.1 + Math.sin(frame * 0.12) * 0.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      for (let i = 0; i < 4; i++) {
+        const rx = cx + side * (48 + i * 19);
+        const ry = shipY + 16 + i * 4;
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.38)';
+        ctx.fillRect(rx - 0.7, ry - 0.7, 1.4, 1.4);
+      }
+    });
+
+    const hull = ctx.createLinearGradient(cx, shipY - 34, cx, shipY + 48);
+    hull.addColorStop(0, '#dbeafe');
+    hull.addColorStop(0.24, '#64748b');
+    hull.addColorStop(0.7, '#1e293b');
+    hull.addColorStop(1, '#020617');
+    ctx.fillStyle = hull;
+    ctx.beginPath();
+    ctx.moveTo(cx, shipY - 48);
+    ctx.lineTo(cx - 28, shipY + 16);
+    ctx.lineTo(cx - 18, shipY + 44);
+    ctx.lineTo(cx, shipY + 54);
+    ctx.lineTo(cx + 18, shipY + 44);
+    ctx.lineTo(cx + 28, shipY + 16);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.75)';
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.52)';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(cx - 24, shipY + 10);
+    ctx.lineTo(cx - 13, shipY + 40);
+    ctx.moveTo(cx + 24, shipY + 10);
+    ctx.lineTo(cx + 13, shipY + 40);
+    ctx.moveTo(cx - 20, shipY + 18);
+    ctx.lineTo(cx + 20, shipY + 18);
+    ctx.moveTo(cx - 17, shipY + 34);
+    ctx.lineTo(cx + 17, shipY + 34);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(125, 211, 252, 0.13)';
+    ctx.beginPath();
+    ctx.moveTo(cx - 9, shipY - 8);
+    ctx.lineTo(cx - 15, shipY + 28);
+    ctx.lineTo(cx - 7, shipY + 40);
+    ctx.lineTo(cx - 2, shipY + 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(cx + 9, shipY - 8);
+    ctx.lineTo(cx + 15, shipY + 28);
+    ctx.lineTo(cx + 7, shipY + 40);
+    ctx.lineTo(cx + 2, shipY + 12);
+    ctx.closePath();
+    ctx.fill();
+
+    const canopy = ctx.createLinearGradient(cx, shipY - 28, cx, shipY + 8);
+    canopy.addColorStop(0, 'rgba(224, 242, 254, 0.95)');
+    canopy.addColorStop(0.38, 'rgba(56, 189, 248, 0.70)');
+    canopy.addColorStop(1, 'rgba(8, 47, 73, 0.95)');
+    ctx.fillStyle = canopy;
+    ctx.beginPath();
+    ctx.moveTo(cx, shipY - 34);
+    ctx.quadraticCurveTo(cx - 16, shipY - 16, cx - 12, shipY + 7);
+    ctx.lineTo(cx + 12, shipY + 7);
+    ctx.quadraticCurveTo(cx + 16, shipY - 16, cx, shipY - 34);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(224, 242, 254, 0.72)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, shipY - 24);
+    ctx.quadraticCurveTo(cx - 6, shipY - 10, cx - 8, shipY + 5);
+    ctx.moveTo(cx + 10, shipY - 24);
+    ctx.quadraticCurveTo(cx + 6, shipY - 10, cx + 8, shipY + 5);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(cx - 5, shipY - 20, 3.2, 7, -0.28, 0, Math.PI * 2);
+    ctx.fill();
+
+    [-52, 52].forEach(engineX => {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.82)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(engineX, shipY + 18, 13, 7, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.46)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.ellipse(engineX, shipY + 18, 8.5, 4.2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#020617';
+      ctx.beginPath();
+      ctx.ellipse(engineX, shipY + 18, 10, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#7dd3fc';
+      ctx.beginPath();
+      ctx.ellipse(engineX, shipY + 18, 5, 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      const throttle = s.nitroActive ? 1 : s.spd / 28;
+      const core = ctx.createLinearGradient(engineX, shipY + 18, engineX, shipY + 18 + 30 * throttle);
+      core.addColorStop(0, 'rgba(224, 242, 254, 0.95)');
+      core.addColorStop(0.22, 'rgba(56, 189, 248, 0.82)');
+      core.addColorStop(1, 'rgba(37, 99, 235, 0)');
+      ctx.fillStyle = core;
+      ctx.beginPath();
+      ctx.moveTo(engineX - 4, shipY + 20);
+      ctx.lineTo(engineX - 1.5, shipY + 22 + 22 * throttle);
+      ctx.lineTo(engineX + 1.5, shipY + 22 + 22 * throttle);
+      ctx.lineTo(engineX + 4, shipY + 20);
+      ctx.closePath();
+      ctx.fill();
+    });
+
+    ctx.strokeStyle = '#0b1120';
+    ctx.lineWidth = 18;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 120);
+    ctx.lineTo(135, 0);
+    ctx.moveTo(W, 120);
+    ctx.lineTo(W - 135, 0);
+    ctx.stroke();
+
+    const dash = ctx.createLinearGradient(0, H - 76, 0, H);
+    dash.addColorStop(0, '#1e293b');
+    dash.addColorStop(1, '#020617');
+    ctx.fillStyle = dash;
+    ctx.beginPath();
+    ctx.moveTo(0, H);
+    ctx.lineTo(0, H - 45);
+    ctx.lineTo(240, H - 68);
+    ctx.lineTo(W - 240, H - 68);
+    ctx.lineTo(W, H - 45);
+    ctx.lineTo(W, H);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.4)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+
+    if (s.hitFlash > 0.01) {
+      const vig = ctx.createRadialGradient(cx, cy, 120, cx, cy, 520);
+      vig.addColorStop(0, 'rgba(239, 68, 68, 0)');
+      vig.addColorStop(1, `rgba(239, 68, 68, ${(s.hitFlash * 0.45).toFixed(2)})`);
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.95)';
+    ctx.font = '500 13px monospace';
+    ctx.fillText(`DIST: ${Math.floor(s.dist).toString().padStart(6, '0')}`, 20, H - 22);
+    ctx.fillText(`KILLS: ${s.kills.toString().padStart(3, '0')}`, 140, H - 22);
+    ctx.fillText(`SPD: ${Math.round(s.spd * 10)}`, 235, H - 22);
+
+    ctx.fillStyle = 'rgba(125, 211, 252, 0.7)';
+    ctx.font = '400 11px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText('ARROWS: STEER  W/S: THRUST  N: NITRO  SPACE/F/CLICK: FIRE', W - 20, H - 22);
+    ctx.textAlign = 'left';
+
+    // Tactical radar
+    const radarX = W - 78;
+    const radarY = 76;
+    ctx.save();
+    ctx.translate(radarX, radarY);
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 56, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(0, 0, 56, 0, Math.PI * 2);
+    ctx.arc(0, 0, 37, 0, Math.PI * 2);
+    ctx.arc(0, 0, 18, 0, Math.PI * 2);
+    ctx.moveTo(-56, 0); ctx.lineTo(56, 0);
+    ctx.moveTo(0, -56); ctx.lineTo(0, 56);
+    ctx.stroke();
+
+    const sweep = frame * 0.018;
+    const sweepColor = ctx.createRadialGradient(0, 0, 2, 0, 0, 56);
+    sweepColor.addColorStop(0, 'rgba(125, 211, 252, 0.34)');
+    sweepColor.addColorStop(1, 'rgba(125, 211, 252, 0)');
+    ctx.fillStyle = sweepColor;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 56, sweep - 0.28, sweep);
+    ctx.closePath();
+    ctx.fill();
+
+    s.rocks.slice(0, 12).forEach(r => {
+      const [rx, ry, rz] = toCam(r.x, r.y, r.z, s);
+      if (rz <= 20) return;
+      const pxr = clamp(rx / 900 * 48, -48, 48);
+      const pyr = clamp(ry / 900 * 48, -48, 48);
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.9)';
+      ctx.beginPath();
+      ctx.arc(pxr, pyr, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    s.giants.forEach(g => {
+      const [gx, gy, gz] = toCam(g.x, g.y, g.z, s);
+      if (gz <= 20) return;
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.95)';
+      ctx.beginPath();
+      ctx.arc(clamp(gx / 1200 * 48, -48, 48), clamp(gy / 1200 * 48, -48, 48), 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.moveTo(0, 5);
+    ctx.lineTo(-4, -5);
+    ctx.lineTo(4, -5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.72)';
+    ctx.font = '700 9px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText('ORION-CYGNUS', W - 20, 142);
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.82)';
+    ctx.font = '400 8px monospace';
+    ctx.fillText('LOCAL ARM SECTOR', W - 20, 153);
+    ctx.textAlign = 'left';
+
+    // Nitro gas reserve
+    const meterX = 20;
+    const meterY = H - 52;
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.72)';
+    ctx.fillRect(meterX, meterY, 170, 18);
+    ctx.strokeStyle = s.nitroActive ? '#ffffff' : 'rgba(125, 211, 252, 0.62)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(meterX, meterY, 170, 18);
+    const nitroFill = ctx.createLinearGradient(meterX, 0, meterX + 170, 0);
+    nitroFill.addColorStop(0, '#2563eb');
+    nitroFill.addColorStop(0.68, '#38bdf8');
+    nitroFill.addColorStop(1, '#e0f2fe');
+    ctx.fillStyle = nitroFill;
+    ctx.fillRect(meterX + 2, meterY + 2, 166 * s.nitro / 100, 14);
+    ctx.fillStyle = 'rgba(224, 242, 254, 0.95)';
+    ctx.font = '700 10px monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(`NITRO ${Math.ceil(s.nitro).toString().padStart(3, '0')}%`, meterX + 5, meterY - 6);
+
+    if (s.dead) {
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.45)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.font = '700 32px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('MISSION FAILED', cx, cy - 18);
+      ctx.font = '500 14px monospace';
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.95)';
+      ctx.fillText('PRESS SPACE, R, OR CLICK TO RESTART', cx, cy + 20);
+      ctx.textAlign = 'left';
+    }
+
+    requestAnimationFrame(loop);
+  };
+
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
